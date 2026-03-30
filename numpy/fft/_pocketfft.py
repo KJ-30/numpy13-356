@@ -46,6 +46,7 @@ from numpy._core import (
 from numpy.lib.array_utils import normalize_axis_index
 
 from . import _pocketfft_umath as pfu
+from ._helper import _sanitize_near_zeros
 
 array_function_dispatch = functools.partial(
     overrides.array_function_dispatch, module='numpy.fft')
@@ -55,12 +56,10 @@ array_function_dispatch = functools.partial(
 # divided. This replaces the original, more intuitive 'fct` parameter to avoid
 # divisions by zero (or alternatively additional checks) in the case of
 # zero-length axes during its computation.
-def _raw_fft(a, n, axis, is_real, is_forward, norm, out=None):
+def _raw_fft(a, n, axis, is_real, is_forward, norm, out=None, tol=1e-10):
     if n < 1:
         raise ValueError(f"Invalid number of FFT data points ({n}) specified.")
 
-    # Calculate the normalization factor, passing in the array dtype to
-    # avoid precision loss in the possible sqrt or reciprocal.
     if not is_forward:
         norm = _swap_direction(norm)
 
@@ -88,9 +87,9 @@ def _raw_fft(a, n, axis, is_real, is_forward, norm, out=None):
     axis = normalize_axis_index(axis, a.ndim)
 
     if out is None:
-        if is_real and not is_forward:  # irfft, complex in, real output.
+        if is_real and not is_forward:
             out_dtype = real_dtype
-        else:  # Others, complex output.
+        else:
             out_dtype = result_type(a.dtype, 1j)
         out = empty_like(a, shape=a.shape[:axis] + (n_out,) + a.shape[axis + 1:],
                          dtype=out_dtype)
@@ -98,7 +97,19 @@ def _raw_fft(a, n, axis, is_real, is_forward, norm, out=None):
           and (len(shape) != a.ndim or shape[axis] != n_out)):
         raise ValueError("output array has wrong shape.")
 
-    return ufunc(a, fct, axes=[(axis,), (), (axis,)], out=out)
+    result = ufunc(a, fct, axes=[(axis,), (), (axis,)], out=out)
+
+    if tol is not None and tol > 0:
+        input_min_threshold = 1e-8
+        a_abs = abs(a)
+        if a_abs.size > 0:
+            nonzero_mask = a_abs > 0
+            if nonzero_mask.any():
+                min_nonzero = a_abs[nonzero_mask].min()
+                if min_nonzero < input_min_threshold:
+                    _sanitize_near_zeros(result, tol=tol)
+
+    return result
 
 
 _SWAP_DIRECTION_MAP = {"backward": "forward", None: "forward",

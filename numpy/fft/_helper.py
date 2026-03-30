@@ -9,6 +9,65 @@ from numpy._core.overrides import array_function_dispatch, set_module
 
 __all__ = ['fftshift', 'ifftshift', 'fftfreq', 'rfftfreq']
 
+
+def _sanitize_near_zeros(arr, tol=1e-10):
+    """
+    Sanitize near-zero values in FFT output to prevent phase calculation errors.
+
+    When FFT produces results with very small real or imaginary parts due to
+    floating-point precision, these can cause incorrect phase calculations
+    when using np.arctan2. This function sets values below the tolerance
+    to exactly zero.
+
+    Parameters
+    ----------
+    arr : ndarray
+        Complex-valued FFT output array to sanitize.
+    tol : float or None, optional
+        Tolerance threshold. Values with absolute magnitude below this
+        threshold will be set to zero. Default is 1e-10.
+        If None, no sanitization is performed.
+
+    Returns
+    -------
+    ndarray
+        Sanitized array with near-zero values clipped to zero.
+
+    Notes
+    -----
+    This function modifies the array in-place for efficiency.
+    The tolerance should be chosen based on the expected precision
+    of the FFT computation (typically around 1e-10 to 1e-15 for
+    double precision).
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from numpy.fft._helper import _sanitize_near_zeros
+    >>> arr = np.array([1e-12 + 1e-12j, 1.0 + 1e-13j, 1e-14 + 2.0j])
+    >>> result = _sanitize_near_zeros(arr, tol=1e-10)
+    >>> result
+    array([0.+0.j, 1.+0.j, 0.+2.j])
+    """
+    if tol is None or tol <= 0:
+        return arr
+
+    if arr.size == 0:
+        return arr
+
+    real_part = arr.real
+    imag_part = arr.imag
+
+    real_mask = abs(real_part) < tol
+    imag_mask = abs(imag_part) < tol
+
+    if real_mask.any():
+        arr.real[real_mask] = 0.0
+    if imag_mask.any():
+        arr.imag[imag_mask] = 0.0
+
+    return arr
+
 integer_types = (int, integer)
 
 
