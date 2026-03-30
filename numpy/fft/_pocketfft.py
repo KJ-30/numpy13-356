@@ -46,6 +46,7 @@ from numpy._core import (
 from numpy.lib.array_utils import normalize_axis_index
 
 from . import _pocketfft_umath as pfu
+from ._helper import _sanitize_near_zeros
 
 array_function_dispatch = functools.partial(
     overrides.array_function_dispatch, module='numpy.fft')
@@ -55,7 +56,7 @@ array_function_dispatch = functools.partial(
 # divided. This replaces the original, more intuitive 'fct` parameter to avoid
 # divisions by zero (or alternatively additional checks) in the case of
 # zero-length axes during its computation.
-def _raw_fft(a, n, axis, is_real, is_forward, norm, out=None):
+def _raw_fft(a, n, axis, is_real, is_forward, norm, out=None, tol=1e-10):
     if n < 1:
         raise ValueError(f"Invalid number of FFT data points ({n}) specified.")
 
@@ -98,7 +99,13 @@ def _raw_fft(a, n, axis, is_real, is_forward, norm, out=None):
           and (len(shape) != a.ndim or shape[axis] != n_out)):
         raise ValueError("output array has wrong shape.")
 
-    return ufunc(a, fct, axes=[(axis,), (), (axis,)], out=out)
+    result = ufunc(a, fct, axes=[(axis,), (), (axis,)], out=out)
+    
+    # Apply noise cleanup for improved phase calculation accuracy
+    if tol is not None and tol > 0:
+        result = _sanitize_near_zeros(result, tol=tol)
+    
+    return result
 
 
 _SWAP_DIRECTION_MAP = {"backward": "forward", None: "forward",
@@ -113,12 +120,12 @@ def _swap_direction(norm):
                          '"ortho" or "forward".') from None
 
 
-def _fft_dispatcher(a, n=None, axis=None, norm=None, out=None):
+def _fft_dispatcher(a, n=None, axis=None, norm=None, out=None, tol=None):
     return (a, out)
 
 
 @array_function_dispatch(_fft_dispatcher)
-def fft(a, n=None, axis=-1, norm=None, out=None):
+def fft(a, n=None, axis=-1, norm=None, out=None, tol=1e-10):
     """
     Compute the one-dimensional discrete Fourier Transform.
 
@@ -151,6 +158,13 @@ def fft(a, n=None, axis=-1, norm=None, out=None):
         of the appropriate shape and dtype.
 
         .. versionadded:: 2.0.0
+    tol : float, optional
+        Tolerance threshold for cleaning numerical noise. Values with
+        absolute magnitude less than or equal to `tol` will be set to zero.
+        This improves the accuracy of phase calculations. Default is 1e-10.
+        Set to 0 or None to disable.
+
+        .. versionadded:: 2.1.0
 
     Returns
     -------
@@ -171,6 +185,7 @@ def fft(a, n=None, axis=-1, norm=None, out=None):
     fftn : The *n*-dimensional FFT.
     rfftn : The *n*-dimensional FFT of real input.
     fftfreq : Frequency bins for given FFT parameters.
+    clean_fft_noise : Clean numerical noise from FFT results.
 
     Notes
     -----
@@ -212,12 +227,12 @@ def fft(a, n=None, axis=-1, norm=None, out=None):
     a = asarray(a)
     if n is None:
         n = a.shape[axis]
-    output = _raw_fft(a, n, axis, False, True, norm, out)
+    output = _raw_fft(a, n, axis, False, True, norm, out, tol=tol)
     return output
 
 
 @array_function_dispatch(_fft_dispatcher)
-def ifft(a, n=None, axis=-1, norm=None, out=None):
+def ifft(a, n=None, axis=-1, norm=None, out=None, tol=1e-10):
     """
     Compute the one-dimensional inverse discrete Fourier Transform.
 
@@ -266,6 +281,13 @@ def ifft(a, n=None, axis=-1, norm=None, out=None):
         of the appropriate shape and dtype.
 
         .. versionadded:: 2.0.0
+    tol : float, optional
+        Tolerance threshold for cleaning numerical noise. Values with
+        absolute magnitude less than or equal to `tol` will be set to zero.
+        This improves the accuracy of phase calculations. Default is 1e-10.
+        Set to 0 or None to disable.
+
+        .. versionadded:: 2.1.0
 
     Returns
     -------
@@ -284,6 +306,7 @@ def ifft(a, n=None, axis=-1, norm=None, out=None):
     fft : The one-dimensional (forward) FFT, of which `ifft` is the inverse
     ifft2 : The two-dimensional inverse FFT.
     ifftn : The n-dimensional inverse FFT.
+    clean_fft_noise : Clean numerical noise from FFT results.
 
     Notes
     -----
@@ -317,12 +340,12 @@ def ifft(a, n=None, axis=-1, norm=None, out=None):
     a = asarray(a)
     if n is None:
         n = a.shape[axis]
-    output = _raw_fft(a, n, axis, False, False, norm, out=out)
+    output = _raw_fft(a, n, axis, False, False, norm, out=out, tol=tol)
     return output
 
 
 @array_function_dispatch(_fft_dispatcher)
-def rfft(a, n=None, axis=-1, norm=None, out=None):
+def rfft(a, n=None, axis=-1, norm=None, out=None, tol=1e-10):
     """
     Compute the one-dimensional discrete Fourier Transform for real input.
 
@@ -356,6 +379,13 @@ def rfft(a, n=None, axis=-1, norm=None, out=None):
         of the appropriate shape and dtype.
 
         .. versionadded:: 2.0.0
+    tol : float, optional
+        Tolerance threshold for cleaning numerical noise. Values with
+        absolute magnitude less than or equal to `tol` will be set to zero.
+        This improves the accuracy of phase calculations. Default is 1e-10.
+        Set to 0 or None to disable.
+
+        .. versionadded:: 2.1.0
 
     Returns
     -------
@@ -377,6 +407,7 @@ def rfft(a, n=None, axis=-1, norm=None, out=None):
     fft : The one-dimensional FFT of general (complex) input.
     fftn : The *n*-dimensional FFT.
     rfftn : The *n*-dimensional FFT of real input.
+    clean_fft_noise : Clean numerical noise from FFT results.
 
     Notes
     -----
@@ -414,12 +445,12 @@ def rfft(a, n=None, axis=-1, norm=None, out=None):
     a = asarray(a)
     if n is None:
         n = a.shape[axis]
-    output = _raw_fft(a, n, axis, True, True, norm, out=out)
+    output = _raw_fft(a, n, axis, True, True, norm, out=out, tol=tol)
     return output
 
 
 @array_function_dispatch(_fft_dispatcher)
-def irfft(a, n=None, axis=-1, norm=None, out=None):
+def irfft(a, n=None, axis=-1, norm=None, out=None, tol=1e-10):
     """
     Computes the inverse of `rfft`.
 
@@ -462,6 +493,13 @@ def irfft(a, n=None, axis=-1, norm=None, out=None):
         of the appropriate shape and dtype.
 
         .. versionadded:: 2.0.0
+    tol : float, optional
+        Tolerance threshold for cleaning numerical noise. Values with
+        absolute magnitude less than or equal to `tol` will be set to zero.
+        This improves the accuracy of phase calculations. Default is 1e-10.
+        Set to 0 or None to disable.
+
+        .. versionadded:: 2.1.0
 
     Returns
     -------
@@ -484,6 +522,7 @@ def irfft(a, n=None, axis=-1, norm=None, out=None):
     fft : The one-dimensional FFT.
     irfft2 : The inverse of the two-dimensional FFT of real input.
     irfftn : The inverse of the *n*-dimensional FFT of real input.
+    clean_fft_noise : Clean numerical noise from FFT results.
 
     Notes
     -----
@@ -522,12 +561,12 @@ def irfft(a, n=None, axis=-1, norm=None, out=None):
     a = asarray(a)
     if n is None:
         n = (a.shape[axis] - 1) * 2
-    output = _raw_fft(a, n, axis, True, False, norm, out=out)
+    output = _raw_fft(a, n, axis, True, False, norm, out=out, tol=tol)
     return output
 
 
 @array_function_dispatch(_fft_dispatcher)
-def hfft(a, n=None, axis=-1, norm=None, out=None):
+def hfft(a, n=None, axis=-1, norm=None, out=None, tol=1e-10):
     """
     Compute the FFT of a signal that has Hermitian symmetry, i.e., a real
     spectrum.
@@ -560,6 +599,13 @@ def hfft(a, n=None, axis=-1, norm=None, out=None):
         of the appropriate shape and dtype.
 
         .. versionadded:: 2.0.0
+    tol : float, optional
+        Tolerance threshold for cleaning numerical noise. Values with
+        absolute magnitude less than or equal to `tol` will be set to zero.
+        This improves the accuracy of phase calculations. Default is 1e-10.
+        Set to 0 or None to disable.
+
+        .. versionadded:: 2.1.0
 
     Returns
     -------
@@ -580,6 +626,7 @@ def hfft(a, n=None, axis=-1, norm=None, out=None):
     --------
     rfft : Compute the one-dimensional FFT for real input.
     ihfft : The inverse of `hfft`.
+    clean_fft_noise : Clean numerical noise from FFT results.
 
     Notes
     -----
@@ -625,12 +672,12 @@ def hfft(a, n=None, axis=-1, norm=None, out=None):
     if n is None:
         n = (a.shape[axis] - 1) * 2
     new_norm = _swap_direction(norm)
-    output = irfft(conjugate(a), n, axis, norm=new_norm, out=out)
+    output = irfft(conjugate(a), n, axis, norm=new_norm, out=out, tol=tol)
     return output
 
 
 @array_function_dispatch(_fft_dispatcher)
-def ihfft(a, n=None, axis=-1, norm=None, out=None):
+def ihfft(a, n=None, axis=-1, norm=None, out=None, tol=1e-10):
     """
     Compute the inverse FFT of a signal that has Hermitian symmetry.
 
@@ -661,6 +708,13 @@ def ihfft(a, n=None, axis=-1, norm=None, out=None):
         of the appropriate shape and dtype.
 
         .. versionadded:: 2.0.0
+    tol : float, optional
+        Tolerance threshold for cleaning numerical noise. Values with
+        absolute magnitude less than or equal to `tol` will be set to zero.
+        This improves the accuracy of phase calculations. Default is 1e-10.
+        Set to 0 or None to disable.
+
+        .. versionadded:: 2.1.0
 
     Returns
     -------
@@ -672,6 +726,7 @@ def ihfft(a, n=None, axis=-1, norm=None, out=None):
     See also
     --------
     hfft, irfft
+    clean_fft_noise : Clean numerical noise from FFT results.
 
     Notes
     -----
@@ -697,7 +752,7 @@ def ihfft(a, n=None, axis=-1, norm=None, out=None):
     if n is None:
         n = a.shape[axis]
     new_norm = _swap_direction(norm)
-    out = rfft(a, n, axis, norm=new_norm, out=out)
+    out = rfft(a, n, axis, norm=new_norm, out=out, tol=tol)
     return conjugate(out, out=out)
 
 
@@ -738,22 +793,22 @@ def _cook_nd_args(a, s=None, axes=None, invreal=0):
     return s, axes
 
 
-def _raw_fftnd(a, s=None, axes=None, function=fft, norm=None, out=None):
+def _raw_fftnd(a, s=None, axes=None, function=fft, norm=None, out=None, tol=1e-10):
     a = asarray(a)
     s, axes = _cook_nd_args(a, s, axes)
     itl = list(range(len(axes)))
     itl.reverse()
     for ii in itl:
-        a = function(a, n=s[ii], axis=axes[ii], norm=norm, out=out)
+        a = function(a, n=s[ii], axis=axes[ii], norm=norm, out=out, tol=tol)
     return a
 
 
-def _fftn_dispatcher(a, s=None, axes=None, norm=None, out=None):
+def _fftn_dispatcher(a, s=None, axes=None, norm=None, out=None, tol=None):
     return (a, out)
 
 
 @array_function_dispatch(_fftn_dispatcher)
-def fftn(a, s=None, axes=None, norm=None, out=None):
+def fftn(a, s=None, axes=None, norm=None, out=None, tol=1e-10):
     """
     Compute the N-dimensional discrete Fourier Transform.
 
@@ -816,6 +871,13 @@ def fftn(a, s=None, axes=None, norm=None, out=None):
         incompatible with passing in all but the trivial ``s``).
 
         .. versionadded:: 2.0.0
+    tol : float, optional
+        Tolerance threshold for cleaning numerical noise. Values with
+        absolute magnitude less than or equal to `tol` will be set to zero.
+        This improves the accuracy of phase calculations. Default is 1e-10.
+        Set to 0 or None to disable.
+
+        .. versionadded:: 2.1.0
 
     Returns
     -------
@@ -840,6 +902,7 @@ def fftn(a, s=None, axes=None, norm=None, out=None):
     rfftn : The *n*-dimensional FFT of real input.
     fft2 : The two-dimensional FFT.
     fftshift : Shifts zero-frequency terms to centre of array
+    clean_fft_noise : Clean numerical noise from FFT results.
 
     Notes
     -----
@@ -881,11 +944,11 @@ def fftn(a, s=None, axes=None, norm=None, out=None):
     >>> plt.show()
 
     """
-    return _raw_fftnd(a, s, axes, fft, norm, out=out)
+    return _raw_fftnd(a, s, axes, fft, norm, out=out, tol=tol)
 
 
 @array_function_dispatch(_fftn_dispatcher)
-def ifftn(a, s=None, axes=None, norm=None, out=None):
+def ifftn(a, s=None, axes=None, norm=None, out=None, tol=1e-10):
     """
     Compute the N-dimensional inverse discrete Fourier Transform.
 
@@ -957,6 +1020,13 @@ def ifftn(a, s=None, axes=None, norm=None, out=None):
         incompatible with passing in all but the trivial ``s``).
 
         .. versionadded:: 2.0.0
+    tol : float, optional
+        Tolerance threshold for cleaning numerical noise. Values with
+        absolute magnitude less than or equal to `tol` will be set to zero.
+        This improves the accuracy of phase calculations. Default is 1e-10.
+        Set to 0 or None to disable.
+
+        .. versionadded:: 2.1.0
 
     Returns
     -------
@@ -964,6 +1034,7 @@ def ifftn(a, s=None, axes=None, norm=None, out=None):
         The truncated or zero-padded input, transformed along the axes
         indicated by `axes`, or by a combination of `s` or `a`,
         as explained in the parameters section above.
+    clean_fft_noise : Clean numerical noise from FFT results.
 
     Raises
     ------
@@ -1013,11 +1084,11 @@ def ifftn(a, s=None, axes=None, norm=None, out=None):
     >>> plt.show()
 
     """
-    return _raw_fftnd(a, s, axes, ifft, norm, out=out)
+    return _raw_fftnd(a, s, axes, ifft, norm, out=out, tol=tol)
 
 
 @array_function_dispatch(_fftn_dispatcher)
-def fft2(a, s=None, axes=(-2, -1), norm=None, out=None):
+def fft2(a, s=None, axes=(-2, -1), norm=None, out=None, tol=1e-10):
     """
     Compute the 2-dimensional discrete Fourier Transform.
 
@@ -1138,11 +1209,11 @@ def fft2(a, s=None, axes=(-2, -1), norm=None, out=None):
               0.  +0.j        ,   0.  +0.j        ]])
 
     """
-    return _raw_fftnd(a, s, axes, fft, norm, out=out)
+    return _raw_fftnd(a, s, axes, fft, norm, out=out, tol=tol)
 
 
 @array_function_dispatch(_fftn_dispatcher)
-def ifft2(a, s=None, axes=(-2, -1), norm=None, out=None):
+def ifft2(a, s=None, axes=(-2, -1), norm=None, out=None, tol=1e-10):
     """
     Compute the 2-dimensional inverse discrete Fourier Transform.
 
@@ -1213,12 +1284,20 @@ def ifft2(a, s=None, axes=(-2, -1), norm=None, out=None):
         incompatible with passing in all but the trivial ``s``).
 
         .. versionadded:: 2.0.0
+    tol : float, optional
+        Tolerance threshold for cleaning numerical noise. Values with
+        absolute magnitude less than or equal to `tol` will be set to zero.
+        This improves the accuracy of phase calculations. Default is 1e-10.
+        Set to 0 or None to disable.
+
+        .. versionadded:: 2.1.0
 
     Returns
     -------
     out : complex ndarray
         The truncated or zero-padded input, transformed along the axes
         indicated by `axes`, or the last two axes if `axes` is not given.
+    clean_fft_noise : Clean numerical noise from FFT results.
 
     Raises
     ------
@@ -1260,11 +1339,11 @@ def ifft2(a, s=None, axes=(-2, -1), norm=None, out=None):
            [0.+0.j,  1.+0.j,  0.+0.j,  0.+0.j]])
 
     """
-    return _raw_fftnd(a, s, axes, ifft, norm, out=out)
+    return _raw_fftnd(a, s, axes, ifft, norm, out=out, tol=tol)
 
 
 @array_function_dispatch(_fftn_dispatcher)
-def rfftn(a, s=None, axes=None, norm=None, out=None):
+def rfftn(a, s=None, axes=None, norm=None, out=None, tol=1e-10):
     """
     Compute the N-dimensional discrete Fourier Transform for real input.
 
@@ -1384,14 +1463,14 @@ def rfftn(a, s=None, axes=None, norm=None, out=None):
     """
     a = asarray(a)
     s, axes = _cook_nd_args(a, s, axes)
-    a = rfft(a, s[-1], axes[-1], norm, out=out)
+    a = rfft(a, s[-1], axes[-1], norm, out=out, tol=tol)
     for ii in range(len(axes) - 2, -1, -1):
-        a = fft(a, s[ii], axes[ii], norm, out=out)
+        a = fft(a, s[ii], axes[ii], norm, out=out, tol=tol)
     return a
 
 
 @array_function_dispatch(_fftn_dispatcher)
-def rfft2(a, s=None, axes=(-2, -1), norm=None, out=None):
+def rfft2(a, s=None, axes=(-2, -1), norm=None, out=None, tol=1e-10):
     """
     Compute the 2-dimensional FFT of a real array.
 
@@ -1467,11 +1546,11 @@ def rfft2(a, s=None, axes=(-2, -1), norm=None, out=None):
            [-12.5 -4.0614962j ,   0.  +0.j        ,   0.  +0.j        ],
            [-12.5-17.20477401j,   0.  +0.j        ,   0.  +0.j        ]])
     """
-    return rfftn(a, s, axes, norm, out=out)
+    return rfftn(a, s, axes, norm, out=out, tol=tol)
 
 
 @array_function_dispatch(_fftn_dispatcher)
-def irfftn(a, s=None, axes=None, norm=None, out=None):
+def irfftn(a, s=None, axes=None, norm=None, out=None, tol=1e-10):
     """
     Computes the inverse of `rfftn`.
 
@@ -1604,13 +1683,13 @@ def irfftn(a, s=None, axes=None, norm=None, out=None):
     a = asarray(a)
     s, axes = _cook_nd_args(a, s, axes, invreal=1)
     for ii in range(len(axes) - 1):
-        a = ifft(a, s[ii], axes[ii], norm)
-    a = irfft(a, s[-1], axes[-1], norm, out=out)
+        a = ifft(a, s[ii], axes[ii], norm, tol=tol)
+    a = irfft(a, s[-1], axes[-1], norm, out=out, tol=tol)
     return a
 
 
 @array_function_dispatch(_fftn_dispatcher)
-def irfft2(a, s=None, axes=(-2, -1), norm=None, out=None):
+def irfft2(a, s=None, axes=(-2, -1), norm=None, out=None, tol=1e-10):
     """
     Computes the inverse of `rfft2`.
 
@@ -1690,4 +1769,4 @@ def irfft2(a, s=None, axes=(-2, -1), norm=None, out=None):
            [3., 3., 3., 3., 3.],
            [4., 4., 4., 4., 4.]])
     """
-    return irfftn(a, s, axes, norm, out=out)
+    return irfftn(a, s, axes, norm, out=out, tol=tol)

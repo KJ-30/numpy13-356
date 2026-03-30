@@ -2,12 +2,12 @@
 Discrete Fourier Transforms - _helper.py
 
 """
-from numpy._core import arange, asarray, empty, integer, roll
+from numpy._core import arange, asarray, empty, integer, isnan, roll, where
 from numpy._core.overrides import array_function_dispatch, set_module
 
 # Created by Pearu Peterson, September 2002
 
-__all__ = ['fftshift', 'ifftshift', 'fftfreq', 'rfftfreq']
+__all__ = ['fftshift', 'ifftshift', 'fftfreq', 'rfftfreq', 'clean_fft_noise']
 
 integer_types = (int, integer)
 
@@ -233,3 +233,72 @@ def rfftfreq(n, d=1.0, device=None):
     N = n // 2 + 1
     results = arange(0, N, dtype=int, device=device)
     return results * val
+
+
+def _sanitize_near_zeros(x, tol=1e-10):
+    """
+    Clean numerical noise in FFT results by setting near-zero values to zero.
+    
+    Parameters
+    ----------
+    x : array_like
+        Input array (can be complex) to clean.
+    tol : float, optional
+        Tolerance threshold. Values with absolute magnitude less than or equal
+        to `tol` will be set to zero. Default is 1e-10.
+        
+    Returns
+    -------
+    out : ndarray
+        Cleaned array with the same shape and dtype as input.
+        
+    Notes
+    -----
+    This function is primarily used to clean up numerical noise in FFT results,
+    particularly for improving the accuracy of phase calculations.
+    """
+    x = asarray(x)
+    if x.dtype.kind == 'c':
+        # Handle complex arrays by cleaning real and imaginary parts separately
+        real_part = where(abs(x.real) <= tol, 0.0, x.real)
+        imag_part = where(abs(x.imag) <= tol, 0.0, x.imag)
+        return real_part + 1j * imag_part
+    else:
+        # Handle real arrays
+        return where(abs(x) <= tol, 0.0, x)
+
+
+@set_module('numpy.fft')
+def clean_fft_noise(x, tol=1e-10):
+    """
+    Clean numerical noise from FFT results to improve phase calculation accuracy.
+    
+    Parameters
+    ----------
+    x : array_like
+        Input array containing FFT results.
+    tol : float, optional
+        Tolerance threshold. Components with absolute magnitude less than or
+        equal to `tol` will be set to zero. Default is 1e-10.
+        
+    Returns
+    -------
+    out : ndarray
+        Cleaned array with the same shape and dtype as input.
+        
+    Examples
+    --------
+    >>> import numpy as np
+    >>> # Create a signal with small numerical noise
+    >>> x = np.array([1.0 + 0j, 0.0 + 1e-15j, -1.0 + 0j, 0.0 - 1e-15j])
+    >>> np.angle(x)  # doctest: +SKIP
+    array([ 0.        ,  1.57079633,  3.14159265, -1.57079633])
+    >>> cleaned = np.fft.clean_fft_noise(x)
+    >>> np.angle(cleaned)
+    array([0.        , 0.        , 3.14159265, 0.        ])
+    
+    See Also
+    --------
+    numpy.angle : Calculate the angle of complex arguments.
+    """
+    return _sanitize_near_zeros(x, tol=tol)
