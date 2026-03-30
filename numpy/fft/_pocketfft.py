@@ -46,6 +46,7 @@ from numpy._core import (
 from numpy.lib.array_utils import normalize_axis_index
 
 from . import _pocketfft_umath as pfu
+from .helper import _sanitize_near_zeros
 
 array_function_dispatch = functools.partial(
     overrides.array_function_dispatch, module='numpy.fft')
@@ -55,7 +56,7 @@ array_function_dispatch = functools.partial(
 # divided. This replaces the original, more intuitive 'fct` parameter to avoid
 # divisions by zero (or alternatively additional checks) in the case of
 # zero-length axes during its computation.
-def _raw_fft(a, n, axis, is_real, is_forward, norm, out=None):
+def _raw_fft(a, n, axis, is_real, is_forward, norm, out=None, tol=1e-10):
     if n < 1:
         raise ValueError(f"Invalid number of FFT data points ({n}) specified.")
 
@@ -98,7 +99,15 @@ def _raw_fft(a, n, axis, is_real, is_forward, norm, out=None):
           and (len(shape) != a.ndim or shape[axis] != n_out)):
         raise ValueError("output array has wrong shape.")
 
-    return ufunc(a, fct, axes=[(axis,), (), (axis,)], out=out)
+    result = ufunc(a, fct, axes=[(axis,), (), (axis,)], out=out)
+
+    # Apply numerical noise sanitization for complex outputs to improve
+    # phase calculation accuracy (e.g., for np.arctan2)
+    if not (is_real and not is_forward):  # Not irfft (which has real output)
+        if tol is not None and tol > 0:
+            result = _sanitize_near_zeros(result, tol=tol)
+
+    return result
 
 
 _SWAP_DIRECTION_MAP = {"backward": "forward", None: "forward",
